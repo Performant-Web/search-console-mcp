@@ -1,0 +1,34 @@
+// sitesignals on Cloudflare Workers. Nothing here is specific to a person:
+// who may sign in and which Google service account is used are secrets of
+// each deployment. Setup: README.md, "Try it".
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "sitesignals",
+	"main": "src/server/workers.ts",
+	"compatibility_date": "2026-12-01",
+	// The OAuth library fetches a client's metadata document by URL; this
+	// flag keeps those fetches on the public internet.
+	"compatibility_flags": ["global_fetch_strictly_public"],
+	"workers_dev": true,
+	"preview_urls": false,
+	// Workers Logs keeps one line per tool call and per sign-in.
+	"observability": { "enabled": true },
+
+	"vars": {
+		// Which Google tools are on. This version has search-console.
+		"MODULES": "search-console",
+		// "true" switches on sitemaps_delete. Everything else that changes
+		// something at Google asks for confirm: true each time.
+		"ALLOW_WRITES": "false"
+	},
+	// A deploy fails until all four are set (`npx wrangler secret put <NAME>`):
+	//   GOOGLE_SERVICE_ACCOUNT_KEY   the service account's JSON key file
+	//   GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET   the GitHub OAuth App for sign-in
+	//   ALLOWED_GITHUB_LOGIN         the one GitHub login that may sign in
+	// The login is not secret; it is set this way so that this file is the
+	// same for everyone and a deployment cannot go live with nobody named.
+	"secrets": { "required": ["GOOGLE_SERVICE_ACCOUNT_KEY", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "ALLOWED_GITHUB_LOGIN"] },
+	// No id: wrangler creates the namespace on the first deploy, and later
+	// deploys keep the one the Worker already has.
+	"kv_namespaces": [{ "binding": "OAUTH_KV" }]
+}

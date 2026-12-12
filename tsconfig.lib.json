@@ -1,0 +1,15 @@
+{
+	// Builds src/core to dist/core for bin/stdio.mjs and the npm package.
+	// No Workers and no Node types here, only the web platform's: if the core
+	// reaches for either, this build fails.
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"lib": ["es2024", "dom", "dom.iterable"],
+		"types": [],
+		"noEmit": false,
+		"rootDir": "src/core",
+		"outDir": "dist/core",
+		"declaration": true
+	},
+	"include": ["src/core"]
+}

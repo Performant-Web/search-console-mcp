@@ -1,0 +1,28 @@
+# Risk labels for pull requests, applied by .github/workflows/risk-gate.yml.
+# Tiers are explained in the factory's RISK.md:
+# https://github.com/Performant-Web/factory/blob/main/RISK.md
+# A PR can get several labels; the gate uses the highest. This server holds
+# a Google key and signs people in, so its code, its config and its
+# automation are all high (sitesignals#1).
+
+risk:high:
+  - changed-files:
+      - any-glob-to-any-file:
+          # How agents work on the repo
+          - "AGENTS.md"
+          - "CLAUDE.md"
+          - ".mcp.json"
+          # Automation, security and supply chain
+          - ".github/**"
+          - "package.json"
+          - "package-lock.json"
+          # What runs, hosted and local
+          - "wrangler.jsonc"
+          - "tsconfig*.json"
+          - "src/**"
+          - "bin/**"
+
+# Low only when EVERY changed file is Markdown outside the agent files.
+risk:low:
+  - changed-files:
+      - any-glob-to-all-files: "{README.md,docs/**/*.md}"
