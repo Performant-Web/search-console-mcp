@@ -1,0 +1,26 @@
+# Dependency updates. package.json and the lockfile are high risk here
+# (.github/labeler.yml), so every bump waits for Mike.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 3
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # typescript-eslint 8 needs typescript below 6.1: TypeScript 7 fails
+      # lint. Lift this when typescript-eslint supports it.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+    open-pull-requests-limit: 3
