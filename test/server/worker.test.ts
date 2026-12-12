@@ -1,16 +1,18 @@
-// The Worker end to end, in workerd: registration, consent, the GitHub
-// sign-in, tokens, the MCP endpoint, and the cron. GitHub and Google are
+// The Workers entry end to end, in workerd: registration, consent, the
+// GitHub sign-in, tokens and the MCP endpoint. GitHub and Google are
 // answered by the test.
 
-import { createExecutionContext, createScheduledController, reset, waitOnExecutionContext } from 'cloudflare:test';
+import { createExecutionContext, reset, waitOnExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import worker from '../src/index';
-import { redirectAllowed } from '../src/auth/handler';
-import { forgetToken } from '../src/google';
-import { fakeFetch, googleToken, json, serviceAccountKey, testKeys, type FakeFetch } from './helpers';
+import { forgetTokens } from '../../src/core/google.js';
+import { forgetSites } from '../../src/core/search-console/client.js';
+import { redirectAllowed } from '../../src/server/signin.js';
+import worker from '../../src/server/workers.js';
+import { SITES, SITES_ROUTE, fakeFetch, googleToken, json, serviceAccountKey, sitesList, type FakeFetch } from '../helpers.js';
 
-const ORIGIN = 'https://sc.example.com';
+const ORIGIN = 'https://signals.example.com';
+const TOOLS = [ 'sites', 'search_analytics', 'compare_periods', 'page_history', 'top_movers', 'inspect_url', 'sitemaps_list', 'sitemaps_get', 'sitemaps_submit', 'site_info' ];
 const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
 
 let net: FakeFetch;
@@ -21,15 +23,17 @@ const logs: Record<string, unknown>[] = [];
 let githubUser = { id: 583231, login: 'octocat' };
 
 beforeEach( async () => {
-	// Empty KV: no test sees another's clients, grants or backfill flag.
+	// Empty KV: no test sees another's clients or grants.
 	await reset();
-	forgetToken();
+	forgetTokens();
+	forgetSites();
 	logs.length = 0;
 	githubUser = { id: 583231, login: 'octocat' };
 	net = fakeFetch( [
 		[ 'github.com/login/oauth/access_token', json( { access_token: 'gho_once', token_type: 'bearer' } ) ],
 		[ 'api.github.com/user', () => json( githubUser ) ],
 		[ 'oauth2.googleapis.com/token', googleToken() ],
+		[ SITES_ROUTE, sitesList() ],
 		[ 'searchAnalytics/query', json( { rows: [ { keys: [ 'wp cron' ], clicks: 1, impressions: 9, ctr: 0.11, position: 4 } ] } ) ],
 	] );
 	vi.spyOn( globalThis, 'fetch' ).mockImplementation( net.fetch );
@@ -40,7 +44,7 @@ beforeEach( async () => {
 			// Not one of ours.
 		}
 	} );
-	testEnv = { ...env, GOOGLE_SA_KEY: await serviceAccountKey() };
+	testEnv = { ...env, GOOGLE_SERVICE_ACCOUNT_KEY: await serviceAccountKey() };
 } );
 
 afterEach( () => {
@@ -151,19 +155,22 @@ describe( 'the MCP endpoint', () => {
 		expect( expires ).toBeLessThanOrEqual( 3600 );
 
 		const init = await ( await mcp( 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, token ) ).json() as { result: { serverInfo: { name: string }; capabilities: unknown } };
-		expect( init.result.serverInfo.name ).toBe( 'search-console' );
+		expect( init.result.serverInfo.name ).toBe( 'sitesignals' );
 		expect( init.result.capabilities ).toEqual( { tools: {} } );
 
 		const list = await ( await mcp( 'tools/list', {}, token ) ).json() as { result: { tools: { name: string }[] } };
-		expect( list.result.tools.map( ( t ) => t.name ) ).toEqual( [ 'search_analytics', 'inspect_url', 'sitemaps_list', 'sitemaps_get', 'sitemaps_submit', 'sitemaps_delete', 'site_info' ] );
+		expect( list.result.tools.map( ( t ) => t.name ) ).toEqual( TOOLS );
 
-		const call = await ( await mcp( 'tools/call', { name: 'search_analytics', arguments: { dimensions: [ 'query' ], startDate: '2026-11-13', endDate: '2026-12-10' } }, token ) ).json() as { result: { content: { text: string }[]; isError?: boolean } };
+		const sites = await ( await mcp( 'tools/call', { name: 'sites', arguments: {} }, token ) ).json() as { result: { content: { text: string }[] } };
+		expect( JSON.parse( sites.result.content[ 0 ]!.text ) ).toEqual( { siteEntry: SITES } );
+
+		const call = await ( await mcp( 'tools/call', { name: 'search_analytics', arguments: { siteUrl: 'https://shop.example.org/', dimensions: [ 'query' ], startDate: '2026-11-13', endDate: '2026-12-10' } }, token ) ).json() as { result: { content: { text: string }[]; isError?: boolean } };
 		expect( call.result.isError ).toBeUndefined();
 		expect( JSON.parse( call.result.content[ 0 ]!.text ) ).toEqual( { rows: [ { keys: [ 'wp cron' ], clicks: 1, impressions: 9, ctr: 0.11, position: 4 } ] } );
-		// The property in the request to Google is the deployment's.
-		expect( net.to( 'searchAnalytics' )[ 0 ]!.url ).toContain( encodeURIComponent( testEnv.SITE_URL ) );
+		// The property in the request to Google is the one asked for.
+		expect( net.to( 'searchAnalytics' )[ 0 ]!.url ).toContain( encodeURIComponent( 'https://shop.example.org/' ) );
 
-		const line = logs.find( ( l ) => l.event === 'tool' )!;
+		const line = logs.find( ( l ) => l.event === 'tool' && l.tool === 'search_analytics' )!;
 		expect( line ).toMatchObject( { tool: 'search_analytics', login: 'octocat', google: 200, ok: true, params: { dimensions: [ 'query' ] } } );
 		expect( JSON.stringify( logs ) ).not.toContain( token );
 		expect( JSON.stringify( logs ) ).not.toMatch( /gho_once|google-token/ );
@@ -171,10 +178,40 @@ describe( 'the MCP endpoint', () => {
 
 	it( 'refuses a write without confirm through the endpoint too', async () => {
 		const { access_token: token } = await tokens();
-		const call = await ( await mcp( 'tools/call', { name: 'sitemaps_submit', arguments: { feedpath: 'https://example.com/sitemap.xml' } }, token ) ).json() as { result: { content: { text: string }[]; isError?: boolean } };
+		const call = await ( await mcp( 'tools/call', { name: 'sitemaps_submit', arguments: { siteUrl: 'sc-domain:example.com', feedpath: 'https://example.com/sitemap.xml' } }, token ) ).json() as { result: { content: { text: string }[]; isError?: boolean } };
 		expect( call.result.isError ).toBe( true );
 		expect( call.result.content[ 0 ]!.text ).toMatch( /was not run/ );
 		expect( net.to( 'googleapis.com' ) ).toHaveLength( 0 );
+	} );
+
+	it( 'refuses a site the service account cannot read, through the endpoint too', async () => {
+		const { access_token: token } = await tokens();
+		const call = await ( await mcp( 'tools/call', { name: 'search_analytics', arguments: { siteUrl: 'sc-domain:other.com' } }, token ) ).json() as { result: { content: { text: string }[]; isError?: boolean } };
+		expect( call.result.isError ).toBe( true );
+		expect( call.result.content[ 0 ]!.text ).toMatch( /^Refused\. siteUrl: "sc-domain:other\.com" is not a property this service account can read.*It can read: sc-domain:example\.com, https:\/\/shop\.example\.org\/\./ );
+		expect( net.to( 'searchAnalytics' ) ).toHaveLength( 0 );
+		expect( logs.find( ( l ) => l.event === 'tool' ) ).toMatchObject( { tool: 'search_analytics', login: 'octocat', ok: false } );
+	} );
+
+	it( 'keeps sitemaps_delete off unless the deployment sets ALLOW_WRITES=true', async () => {
+		const { access_token: token } = await tokens();
+		const args = { name: 'sitemaps_delete', arguments: { siteUrl: 'sc-domain:example.com', feedpath: 'https://example.com/sitemap.xml', confirm: true } };
+		const off = await ( await mcp( 'tools/call', args, token ) ).json() as { result: { content: { text: string }[]; isError?: boolean } };
+		expect( off.result.isError ).toBe( true );
+		expect( off.result.content[ 0 ]!.text ).toMatch( /switched off in this deployment/ );
+		expect( net.to( 'googleapis.com' ) ).toHaveLength( 0 );
+
+		const on = { ...testEnv, ALLOW_WRITES: 'true' };
+		const list = await ( await mcp( 'tools/list', {}, token, on ) ).json() as { result: { tools: { name: string; annotations: { destructiveHint: boolean } }[] } };
+		expect( list.result.tools.find( ( t ) => t.name === 'sitemaps_delete' )?.annotations.destructiveHint ).toBe( true );
+	} );
+
+	it( 'answers a wrong setting with what to fix, and logs it', async () => {
+		const { access_token: token } = await tokens();
+		const res = await mcp( 'tools/list', {}, token, { ...testEnv, MODULES: 'search-console,ga4' } );
+		expect( res.status ).toBe( 500 );
+		expect( await res.json() ).toEqual( { error: 'server_error', error_description: 'MODULES: "ga4" is not a module of this version. It has: search-console.' } );
+		expect( logs.find( ( l ) => l.event === 'error' ) ).toMatchObject( { error: expect.stringContaining( 'MODULES' ) as string } );
 	} );
 
 	it( 'refuses an expired token, and a refresh gets a new one', async () => {
@@ -202,7 +239,7 @@ describe( 'the MCP endpoint', () => {
 describe( 'sign-in', () => {
 	it( 'shows who is asking and where access goes, escaped', async () => {
 		const { consentHtml } = await signIn();
-		expect( consentHtml ).toContain( 'Allow Claude to use Search Console for sc-domain:example.com?' );
+		expect( consentHtml ).toContain( 'Allow Claude to use this sitesignals server?' );
 		expect( consentHtml ).toContain( '<strong>claude.ai</strong>' );
 	} );
 
@@ -217,6 +254,14 @@ describe( 'sign-in', () => {
 		const stored = await testEnv.OAUTH_KV.list();
 		expect( stored.keys.filter( ( k ) => /^(grant|token):/.test( k.name ) ) ).toEqual( [] );
 		expect( JSON.stringify( stored.keys ) ).not.toContain( 'someone-else' );
+	} );
+
+	it( 'lets nobody in while no login is named', async () => {
+		for ( const login of [ '', '   ' ] ) {
+			const { back } = await signIn( { ...testEnv, ALLOWED_GITHUB_LOGIN: login } );
+			expect( back.searchParams.get( 'error' ) ).toBe( 'access_denied' );
+			expect( back.searchParams.get( 'code' ) ).toBeNull();
+		}
 	} );
 
 	it( 'matches the allowed login whatever its capitals', async () => {
@@ -261,62 +306,5 @@ describe( 'sign-in', () => {
 		await send( new Request( `${ ORIGIN }/.well-known/oauth-authorization-server` ) );
 		await register();
 		expect( Date.now() - started ).toBeLessThan( 10_000 );
-	} );
-} );
-
-describe( 'the cron', () => {
-	const at = ( iso: string ) => createScheduledController( { scheduledTime: new Date( iso ), cron: '7 * * * *' } );
-
-	it( 'does nothing while DATA_REPO is empty', async () => {
-		await worker.scheduled( at( '2026-12-12T11:07:00Z' ), testEnv );
-		expect( net.calls ).toHaveLength( 0 );
-	} );
-
-	it( 'runs the daily pull at PULL_HOUR_UTC and logs one line', async () => {
-		const { pkcs1 } = await testKeys();
-		const github = fakeFetch( [
-			[ 'oauth2.googleapis.com/token', googleToken() ],
-			[ 'searchAnalytics/query', json( { rows: [] } ) ],
-			[ 'GET /webmasters/v3/sites/sc-domain%3Aexample.com/sitemaps', json( {} ) ],
-			[ '/installation', json( { id: 9 } ) ],
-			[ '/access_tokens', json( { token: 'ghs_test' }, 201 ) ],
-			[ '/graphql', json( { data: { repository: { ref: { target: { oid: 'head1', tree: { oid: 'tree1' } } }, object: null } } } ) ],
-			[ 'POST /git/trees', json( { sha: 'tree2' }, 201 ) ],
-			[ 'POST /git/commits', json( { sha: 'commit2' }, 201 ) ],
-			[ 'POST /git/refs', json( {}, 201 ) ],
-			[ 'POST /pulls', json( { number: 3, html_url: 'https://github.com/acme/data/pull/3', node_id: 'PR_x' }, 201 ) ],
-			[ 'PUT /pulls/3/merge', json( { merged: true } ) ],
-			[ 'DELETE /git/refs/heads/', new Response( null, { status: 204 } ) ],
-		] );
-		vi.mocked( globalThis.fetch ).mockImplementation( github.fetch );
-		await worker.scheduled( at( '2026-12-12T11:07:00Z' ), { ...testEnv, DATA_REPO: 'acme/data', DATA_APP_ID: '123', DATA_APP_PRIVATE_KEY: pkcs1 } );
-		expect( logs.find( ( l ) => l.event === 'pull' ) ).toMatchObject( { ok: true, mode: 'daily', property: 'example.com', dates: [ '2026-12-10', '2026-12-09' ], pr: { number: 3, merged: 'merged' } } );
-		expect( ( github.to( '/git/trees' )[ 0 ]!.body as { tree: { path: string }[] } ).tree.map( ( t ) => t.path ) ).toContain( 'search-console/example.com/daily/2026-12-10/pages.csv' );
-		expect( github.calls.length ).toBeLessThanOrEqual( 50 );
-	} );
-
-	it( 'backfills in the other hours, and stops asking once nothing is missing', async () => {
-		const { pkcs1 } = await testKeys();
-		const github = fakeFetch( [
-			[ 'oauth2.googleapis.com/token', googleToken() ],
-			[ 'searchAnalytics/query', json( { rows: [ { keys: [ '2026-12-09' ], clicks: 0, impressions: 3, ctr: 0, position: 30 } ] } ) ],
-			[ '/installation', json( { id: 9 } ) ],
-			[ '/access_tokens', json( { token: 'ghs_test' }, 201 ) ],
-			[ '/graphql', json( { data: { repository: { ref: { target: { oid: 'head1', tree: { oid: 'tree1' } } }, object: { entries: [ { name: '2026-12-09' } ] } } } } ) ],
-		] );
-		vi.mocked( globalThis.fetch ).mockImplementation( github.fetch );
-		const e = { ...testEnv, DATA_REPO: 'acme/data', DATA_APP_ID: '123', DATA_APP_PRIVATE_KEY: pkcs1 };
-		await worker.scheduled( at( '2026-12-12T12:07:00Z' ), e );
-		expect( logs.find( ( l ) => l.event === 'pull' ) ).toMatchObject( { ok: true, mode: 'backfill', complete: true } );
-		const first = github.calls.length;
-		await worker.scheduled( at( '2026-12-12T13:07:00Z' ), e );
-		expect( github.calls.length ).toBe( first );
-	} );
-
-	it( 'fails the run, with one log line, when the App cannot reach the repo', async () => {
-		const { pkcs1 } = await testKeys();
-		vi.mocked( globalThis.fetch ).mockImplementation( fakeFetch( [ [ '/installation', json( { message: 'Not Found' }, 404 ) ] ] ).fetch );
-		await expect( worker.scheduled( at( '2026-12-12T11:07:00Z' ), { ...testEnv, DATA_REPO: 'acme/data', DATA_APP_ID: '123', DATA_APP_PRIVATE_KEY: pkcs1 } ) ).rejects.toThrow( /installation on acme\/data/ );
-		expect( logs.find( ( l ) => l.event === 'pull' ) ).toMatchObject( { ok: false, mode: 'daily' } );
 	} );
 } );

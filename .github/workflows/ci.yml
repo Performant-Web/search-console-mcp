@@ -1,9 +1,10 @@
 name: ci
 
-# The Worker's own checks: lint, typecheck, the tests (run inside workerd,
-# the runtime Cloudflare runs, with Google and GitHub answered by the tests)
-# and a dry-run build. Nothing is deployed from GitHub and no Cloudflare
-# credential lives here (README.md, "Deploy").
+# The project's own checks: lint, typecheck, the tests and a dry-run build of
+# the Worker. The tests run the core and the hosted server inside workerd
+# (the runtime Cloudflare runs) and the stdio program on Node, with Google
+# and GitHub answered by the tests. Nothing is deployed or published from
+# GitHub, and no Cloudflare or npm credential lives here.
 
 on:
   pull_request:

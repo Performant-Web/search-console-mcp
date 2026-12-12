@@ -1,115 +1,119 @@
-# search-console-mcp
+# sitesignals
 
-A small Cloudflare Worker that does two things for **one Search Console property**:
+Every signal Google has about your site, in your AI agent.
 
-1. **An MCP server for Claude.** Add it to Claude as a custom connector and Claude can query the property's search numbers, check a page's index status and read its sitemaps.
-2. **A daily pull into git.** Once a day it writes the property's numbers as CSV files into a repo you choose, so scripts and agents read files instead of calling the API.
+Search Console today; Google Analytics 4, CrUX and PageSpeed next; Merchant Center and Postmaster when someone needs them. One MCP server, hosted by you, that runs anywhere JavaScript runs.
 
-One deployment is one person and one property. Someone else gets their own deployment, in their own Cloudflare account, from this same code with no code change: [Set up your own deployment](#set-up-your-own-deployment).
+> The local servers die when you close the terminal. The hosted ones hold your data. This one is yours and always on.
 
-## The tools
+## Why another one
 
-Each tool is a Search Console API method and takes that method's own request fields.
+There is no official Search Console MCP server from Google, and the community ones come in two kinds. Local servers (`uvx` or `npx` on your laptop) stop when the terminal closes, so they don't work from claude.ai, your phone or a scheduled agent. Hosted services keep running but route your traffic data through someone else's server and someone else's Google app.
 
-| Tool | API method | What it does |
-|---|---|---|
-| `search_analytics` | `searchanalytics.query` | Clicks, impressions, CTR and position by date, query, page, country, device or search appearance, with filters and paging |
-| `inspect_url` | `urlInspection.index.inspect` | Index status, canonical, last crawl and rich results of one URL |
-| `sitemaps_list` | `sitemaps.list` | The submitted sitemaps |
-| `sitemaps_get` | `sitemaps.get` | One sitemap's status |
-| `sitemaps_submit` | `sitemaps.submit` | Submits a sitemap. Refused without `confirm: true` |
-| `sitemaps_delete` | `sitemaps.delete` | Removes a sitemap from the list. Refused without `confirm: true` |
-| `site_info` | `sites.get` | The property and the permission level the Worker has on it |
+sitesignals is the third option: deploy it once under your own account with your own credentials. Nothing passes through a third party. It is always on, it works from every client, and it costs nothing on the free tiers.
 
-- **The property is fixed** by the deployment's `SITE_URL`. No tool takes a site, so a deployment cannot be pointed at another property.
-- **Read-only by default.** The service account is added to the property as a Restricted user, which can only read. The two write tools also need `confirm: true`, and Google refuses them until the service account is made a Full user.
-- **What the API cannot do**, stated in the tool descriptions so Claude knows:
-  - Search Console keeps about 16 months of data.
-  - Queries asked by very few people are withheld, so rows by query add up to less than the totals.
-  - URL inspection is limited to about 2,000 a day per property.
-  - "Request indexing" is not in the API; it exists only in the Search Console website.
+## Try it
 
-## Who can use it
+Local, for Claude Desktop, Claude Code, Cursor or Codex:
 
-- **Claude signs in to the Worker.** The Worker is its own OAuth server (Cloudflare's `workers-oauth-provider`): dynamic client registration, client ID metadata documents, PKCE, one-hour access tokens with refresh. It only signs in Claude (`claude.ai`) and apps on your own computer, such as Claude Code.
-- **You sign in with GitHub**, and only the one login in `ALLOWED_GITHUB_LOGIN` gets in. Any other login is refused and logged; nothing about it is stored. The GitHub token is used once to read your login and is not kept.
-- **The Worker signs in to Google** as a service account whose key is a Worker secret.
-- **Logs.** Every tool call writes one line to Workers Logs: the tool, its parameters, the GitHub login, the time, how long it took and Google's status. Tokens and keys are never logged.
-
-## The files
-
-When `DATA_REPO` is set, the Worker's cron writes into that repo under `search-console/<property>/daily/<YYYY-MM-DD>/`, as one pull request a day that it merges itself:
-
-| File | Rows |
-|---|---|
-| `totals.csv` | The property's clicks, impressions, CTR and position for the day |
-| `pages.csv` | The same by page (top 1,000) |
-| `queries.csv` | By query (top 1,000) |
-| `page-query.csv` | By page and query (top 1,000) |
-| `devices.csv`, `countries.csv` | By device and by country |
-| `sitemaps.json` | Google's list of the submitted sitemaps, as it came |
-| `sitemap-urls.csv` | The URLs in those sitemaps, read from the site |
-| `inspections.csv` | Index status of a rotating sample of those URLs (20 a day by default) |
-
-- **Two-day lag.** Search Console's numbers settle about two days later, so the folder written on the 12th is for the 10th. Each run also writes the day before again, in case its numbers settled late.
-- **Web search only**, and only settled numbers (`dataState: final`).
-- **A day with nothing** still gets a folder: files with only a header, and a `totals.csv` row of zeros.
-- **The sitemap and inspection files are from the day of the run**, not the day the folder is named for; `inspections.csv` has an `inspected_at` column.
-- **Backfill.** In the hours it is not doing the daily pull, the cron fetches older days Google has numbers for and the repo has no folder for, six a run, newest first, until none are left (Google keeps 16 months). Then it stops asking. To run the backfill again, delete the `pull:backfill` key from the deployment's KV namespace.
-- **Not written here:** one file per page (`pages/<slug>.csv`), one per query (`queries/<hash>.csv`) and `summary/latest.json`. Those are built from the daily files by a script that runs where git is cheap, because rewriting hundreds of history files a day does not fit a Worker's limits.
-
-The pull is sized for the **Workers Free plan**: at most 50 outgoing requests and 10 ms of CPU per run. On a paid plan you can raise `INSPECT_PER_DAY`, `BACKFILL_DAYS_PER_RUN` and `ROW_LIMIT` in your environment's `vars`.
-
-## Set up your own deployment
-
-About 20 minutes. You need a Cloudflare account, a Google account that owns the Search Console property, and a GitHub account. Nothing secret goes into the repo or into a chat: you type or paste each secret into your own terminal.
-
-1. **Google: a service account.**
-   1. In the [Google Cloud console](https://console.cloud.google.com/), create a project.
-   2. Enable the **Google Search Console API** for it.
-   3. Create a service account (no roles needed), then create a **JSON key** for it. Keep the file on your computer.
-2. **Search Console: let it read.** Property → Settings → Users and permissions → Add user: the service account's email (it ends in `iam.gserviceaccount.com`), permission **Restricted**.
-3. **An environment for you.** In `wrangler.jsonc`, copy the `mike` block under `env`, name it (for example `sam`), and set `SITE_URL` (as Search Console names the property: `sc-domain:example.com` or `https://example.com/`) and `ALLOWED_GITHUB_LOGIN` (your GitHub login). Set `DATA_REPO` to `""` unless you want the daily pull (step 7). Your Worker will be called `search-console-mcp-sam`, at `https://search-console-mcp-sam.<your-subdomain>.workers.dev`; your subdomain is on the Workers & Pages overview in the Cloudflare dashboard.
-4. **GitHub: an OAuth App for the sign-in.** GitHub → Settings → Developer settings → OAuth Apps → New. Homepage URL: your Worker's address. Authorization callback URL: your Worker's address followed by `/callback`. Create it, then generate a client secret.
-5. **The secrets.** Signed in to your Cloudflare account (`npx wrangler login`), run each of these and paste the value when asked. The first one offers to create the Worker: say yes.
-   ```sh
-   npx wrangler secret put GOOGLE_SA_KEY --env sam          # the whole JSON key file's contents
-   npx wrangler secret put GITHUB_CLIENT_ID --env sam
-   npx wrangler secret put GITHUB_CLIENT_SECRET --env sam
-   ```
-6. **Deploy.**
-   ```sh
-   npx wrangler deploy --env sam
-   ```
-   The first deploy creates your KV namespace and writes its id into `wrangler.jsonc`. Commit that line: it is what keeps later deploys on the same namespace. Then delete the JSON key file from your computer, or store it somewhere safe.
-7. **Optional: the daily pull.**
-   1. Create a GitHub App (Settings → Developer settings → GitHub Apps → New): no webhook, repository permissions **Contents: Read and write** and **Pull requests: Read and write**, nothing else. Install it on the one repo the files should go to. Generate a private key (a `.pem` file) and note the App ID.
-   2. In your environment set `DATA_REPO` to `owner/repo` and `DATA_APP_ID` to the App ID.
-   3. `npx wrangler secret put DATA_APP_PRIVATE_KEY --env sam` and paste the `.pem` file's contents, then deploy again.
-   4. The first files arrive at the next `PULL_HOUR_UTC` (default 11:00 UTC), and the backfill starts at the next hour. Each run logs one line starting `{"event":"pull"`.
-8. **Add it to Claude.** In Claude: Settings → Connectors → Add custom connector, with your Worker's address followed by `/mcp`. Claude opens the sign-in page; continue with GitHub. In Claude Code: `claude mcp add --transport http search-console https://<your-worker>/mcp`.
-
-Check it worked: ask Claude "what property does the Search Console connector read, and with what permission?" It should call `site_info` and answer with your property and `siteRestrictedUser`.
-
-## Turn everything off
-
-- **Sign everyone out:** delete every key in the deployment's KV namespace (Cloudflare dashboard → Storage & Databases → KV). Every token, grant and registered client is gone; Claude has to sign in again. Deleting the keys also makes the backfill check for missing days again.
-- **Cut the Worker off from Google:** remove the service account from the property's users in Search Console, or delete its key in Google Cloud.
-- **Cut off the sign-in:** rotate the OAuth App's client secret on GitHub and `wrangler secret put GITHUB_CLIENT_SECRET` again.
-- **Stop the pull:** set `DATA_REPO` to `""` and deploy, or uninstall the GitHub App from the repo.
-
-## Develop
-
-Node 22 or newer.
-
-```sh
-npm ci
-npm run check    # lint, typecheck, the tests, and a dry-run build
-npm run dev      # the Worker on http://localhost:8787 (needs a .dev.vars with the three secrets)
+```
+npx sitesignals
 ```
 
-The tests run inside workerd, the runtime Cloudflare runs. Google and GitHub are answered by the tests, so they need no account and no network. Rules for changes are in [AGENTS.md](AGENTS.md).
+It is not on npm yet. Until it is, the same program runs straight from this repo: `npx github:Performant-Web/sitesignals`. Your client starts it, with the key's path in its environment:
 
-## Deploy
+```json
+{
+  "mcpServers": {
+    "sitesignals": {
+      "command": "npx",
+      "args": ["-y", "github:Performant-Web/sitesignals"],
+      "env": { "GOOGLE_SERVICE_ACCOUNT_KEY": "/path/to/service-account-key.json" }
+    }
+  }
+}
+```
 
-Nothing is deployed from GitHub Actions, and no Cloudflare credential is stored in GitHub. Either run `npx wrangler deploy --env <name>` yourself, or connect the repo to Workers Builds in your own Cloudflare account with the deploy command `npx wrangler deploy --env <name>`.
+Hosted, on Cloudflare Workers (free tier is plenty):
+
+```
+git clone https://github.com/Performant-Web/sitesignals
+cd sitesignals && npm ci
+npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_KEY   # paste the JSON key
+npx wrangler secret put GITHUB_CLIENT_ID             # the sign-in, see step 3
+npx wrangler secret put GITHUB_CLIENT_SECRET
+npx wrangler secret put ALLOWED_GITHUB_LOGIN         # your GitHub login
+npx wrangler deploy
+```
+
+Then paste the Worker URL followed by `/mcp` into your client as a remote MCP server.
+
+The hosted steps in full (about 15 minutes, once). Nothing secret goes into the repo or a chat: you paste each value into your own terminal.
+
+1. **Google.** Do [Setup in Google](#setup-in-google-five-minutes-once) below. You end with a JSON key file and the service account added to each property.
+2. **Find your Worker's address.** It will be `https://sitesignals.<your-subdomain>.workers.dev`; the subdomain is on the Workers & Pages overview in the Cloudflare dashboard.
+3. **A GitHub OAuth App, for signing in.** GitHub → Settings → Developer settings → OAuth Apps → New. Homepage URL: your Worker's address. Authorization callback URL: your Worker's address followed by `/callback`. Create it, then generate a client secret.
+4. **The four secrets.** `npx wrangler login`, then the four `secret put` lines above. The first one offers to create the Worker: say yes. `ALLOWED_GITHUB_LOGIN` is the one GitHub login that may sign in. It is not secret; it is set this way so the repo is the same for everyone, and a deploy fails until someone is named.
+5. **Deploy.** `npx wrangler deploy`. The first deploy creates the KV namespace that holds sign-ins; later deploys keep it.
+6. **Add it to your client.** In Claude: Settings → Connectors → Add custom connector, with your Worker's address followed by `/mcp`. In Claude Code: `claude mcp add --transport http sitesignals https://<your-worker>/mcp`. The client opens the sign-in page; continue with GitHub.
+7. **Check it.** Ask "which Search Console properties can sitesignals read?" It should call `sites` and list yours. Then delete the JSON key file from your computer, or store it somewhere safe.
+
+Sign-in is built for Claude (claude.ai, the apps, Claude Code) and for clients on your own computer. Turning it off, the logs and other hosts are in [docs/HOSTING.md](docs/HOSTING.md).
+
+## Setup in Google (five minutes, once)
+
+1. Create a service account in a Google Cloud project and download its JSON key.
+2. Enable the APIs you will use (Search Console API now; Analytics Data API, Chrome UX Report API and PageSpeed Insights API when you turn those modules on).
+3. Add the service account's email (it ends in `iam.gserviceaccount.com`) as a user on each Search Console property (Settings → Users and permissions, permission **Restricted**) and each GA4 property.
+
+The key is the only Google credential. It never leaves your deployment. One deployment reads every property the service account has been added to, and refuses any other.
+
+## Modules
+
+Enable with `MODULES=search-console,ga4,crux` (default: `search-console`).
+
+| Module | What your agent can ask | Status |
+|---|---|---|
+| `search-console` | queries, pages, countries, devices, dates; index status of any URL; sitemaps (list, submit) | v1 |
+| `ga4` | sessions, users, conversions, landing pages, any GA4 report | planned |
+| `crux` | real-user Core Web Vitals for a URL or origin | planned |
+| `pagespeed` | Lighthouse scores and field data for a URL | planned |
+| `merchant` | product status and disapprovals in Merchant Center (for shops) | when needed |
+| `postmaster` | domain email reputation and spam rate (for sites that send mail) | when needed |
+
+Every tool passes the API's own parameters through, so the agent decides at run time what it wants (dimensions, filters, date range, search type, fresh vs final data). A few conveniences sit on top: `compare_periods`, `page_history`, `top_movers`.
+
+The `search-console` tools. Every one but `sites` takes `siteUrl`, written as `sites` lists it:
+
+| Tool | What it does |
+|---|---|
+| `sites` | The properties this deployment can read, and its permission on each |
+| `search_analytics` | Clicks, impressions, CTR and position by date, query, page, country, device or search appearance, with filters and paging |
+| `compare_periods` | Two periods side by side, with the change per row |
+| `page_history` | One page day by day, with its totals and top queries |
+| `top_movers` | The pages or queries that gained and lost the most |
+| `inspect_url` | Index status, canonical, last crawl and rich results of one URL |
+| `sitemaps_list`, `sitemaps_get` | The submitted sitemaps and their status |
+| `sitemaps_submit` | Submits a sitemap. Refused without `confirm: true` |
+| `sitemaps_delete` | Removes a sitemap from the list. Off unless `ALLOW_WRITES=true` |
+| `site_info` | One property and the permission level on it |
+
+What the API cannot do is in the tool descriptions, so the agent knows: about 16 months of data, rare queries withheld, about 2,000 URL inspections a day per property, and no "Request indexing" (that button exists only in Search Console itself).
+
+Not planned: Business Profile (needs a Google approval process), Ads (needs a developer token), the Indexing API (Google limits it to job-posting and live-event pages).
+
+## How it is built
+
+- TypeScript against Web standard APIs only (`fetch`, Web Crypto for the service-account token). No Node-only modules, which is what makes it run on Workers, Node, Bun, Deno and the serverless hosts alike.
+- [Hono](https://hono.dev) for the HTTP layer. Cloudflare Workers has an entry file today; what another host needs is in [docs/HOSTING.md](docs/HOSTING.md).
+- Two entry points, one core (`src/core/`): `bin/stdio.mjs` for `npx`, `src/server/` for hosting.
+- Read-only by default. As a Restricted user the service account can only read. `sitemaps_submit` asks for `confirm: true` every time, and `sitemaps_delete` is off unless `ALLOW_WRITES=true`.
+- Hosted, the server is its own OAuth server: your client signs in to it, you sign in with GitHub, and only `ALLOWED_GITHUB_LOGIN` gets in. Every tool call is one line in the host's log, never with a token or a key.
+
+## Contributing
+
+Issues and pull requests are welcome. Keep it boring: no new dependency without a reason in the PR, Web standards over Node-specific code, one module per folder. `npm ci && npm run check` runs everything CI runs (Node 22 or newer); the rules for changes are in [AGENTS.md](AGENTS.md).
+
+## License
+
+MIT. Built by [Performant](https://performantweb.com), who use it for their own sites. Google, Search Console, Google Analytics and Chrome are trademarks of Google LLC; this project is not affiliated with or endorsed by Google.

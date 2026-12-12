@@ -23,16 +23,16 @@ const shell = ( title: string, body: string ): string => `<!doctype html>
 ${ body }
 </html>`;
 
-export function consentPage( details: ConsentDescription, handle: string, siteUrl: string ): string {
+export function consentPage( details: ConsentDescription, handle: string ): string {
 	const name = escapeHtml( details.clientName || 'An app' );
 	const origin = details.clientDomain
 		? `Published by <strong>${ escapeHtml( details.clientDomain ) }</strong>.`
 		: 'This app registered itself, so its name is not verified.';
-	return shell( `Allow ${ details.clientName || 'this app' }?`, `<h1>Allow ${ name } to use Search Console for ${ escapeHtml( siteUrl ) }?</h1>
+	return shell( `Allow ${ details.clientName || 'this app' }?`, `<h1>Allow ${ name } to use this sitesignals server?</h1>
 <p>${ origin } Access will be sent to <strong>${ escapeHtml( details.redirectHost ) }</strong>.</p>
 ${ details.redirectIsLoopback ? '<p class="warn"><strong>This sends access to an app on your computer.</strong> Continue only if you just started signing in from it.</p>' : '' }
-<p>It will be able to read the property's search numbers, index status and sitemaps. Submitting or removing a sitemap asks for confirmation each time.</p>
-<p>Next you sign in with GitHub. Only this deployment's one allowed account gets in.</p>
+<p>It will be able to read every Search Console property this server's Google service account has been added to: search numbers, index status and sitemaps. Submitting a sitemap asks for confirmation each time.</p>
+<p>Next you sign in with GitHub. Only this server's one allowed account gets in.</p>
 <form method="post">
 	<input type="hidden" name="handle" value="${ escapeHtml( handle ) }">
 	<p><button class="primary" name="decision" value="approve">Continue with GitHub</button> <button name="decision" value="deny">Cancel</button></p>

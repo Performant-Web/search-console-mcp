@@ -1,18 +1,19 @@
-// Everything that is not the MCP endpoint or the OAuth protocol endpoints
-// the library answers itself: the consent page, the GitHub sign-in, and a
-// plain front page.
+// The sign-in, for the Workers entry: the consent page, the GitHub sign-in
+// and a plain front page. Everything else under OAuth (tokens, registration,
+// discovery) is answered by Cloudflare's library, which is why this file is
+// Workers-specific.
 //
-// Claude signs in to this Worker (the Worker is its own authorization
+// The client signs in to this Worker (the Worker is its own authorization
 // server); the person's identity comes from GitHub, and exactly one GitHub
 // login is let in. The GitHub token is used once to read the login and is
 // not kept.
 
 import { AuthorizationError, CimdFetchError, authorizationErrorRedirect, type AuthRequest, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
-import { consentPage, messagePage } from './pages';
+import { Hono } from 'hono';
+import { consentPage, messagePage } from './pages.js';
 
 export interface AuthEnv {
 	OAUTH_PROVIDER: OAuthHelpers;
-	SITE_URL: string;
 	ALLOWED_GITHUB_LOGIN: string;
 	GITHUB_CLIENT_ID: string;
 	GITHUB_CLIENT_SECRET: string;
@@ -68,7 +69,7 @@ async function authorizePage( request: Request, env: AuthEnv ): Promise<Response
 	checkRedirect( parsed );
 	const details = await oauth.describeConsent( parsed );
 	const consent = await oauth.beginConsent( parsed );
-	return html( consentPage( details, consent.handle, env.SITE_URL ), 200, consent.headers );
+	return html( consentPage( details, consent.handle ), 200, consent.headers );
 }
 
 async function authorizeDecision( request: Request, env: AuthEnv ): Promise<Response> {
@@ -94,7 +95,7 @@ async function authorizeDecision( request: Request, env: AuthEnv ): Promise<Resp
 async function githubLogin( code: string, origin: string, env: AuthEnv ): Promise<{ id: number; login: string }> {
 	const tokenRes = await fetch( 'https://github.com/login/oauth/access_token', {
 		method: 'POST',
-		headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'search-console-mcp' },
+		headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'sitesignals' },
 		body: JSON.stringify( { client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code, redirect_uri: `${ origin }/callback` } ),
 	} );
 	const token = await tokenRes.json() as { access_token?: string; error?: string; error_description?: string };
@@ -102,7 +103,7 @@ async function githubLogin( code: string, origin: string, env: AuthEnv ): Promis
 		throw new Error( `GitHub did not accept the sign-in: ${ token.error_description || token.error || tokenRes.status }` );
 	}
 	const userRes = await fetch( 'https://api.github.com/user', {
-		headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${ token.access_token }`, 'User-Agent': 'search-console-mcp' },
+		headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${ token.access_token }`, 'User-Agent': 'sitesignals' },
 	} );
 	if ( ! userRes.ok ) {
 		throw new Error( `GitHub did not say who signed in (${ userRes.status })` );
@@ -137,32 +138,24 @@ async function callback( request: Request, env: AuthEnv ): Promise<Response> {
 	return redirect( redirectTo, headers );
 }
 
-export async function handleDefault( request: Request, env: AuthEnv ): Promise<Response> {
-	const url = new URL( request.url );
-	try {
-		if ( url.pathname === '/authorize' && request.method === 'GET' ) {
-			return await authorizePage( request, env );
-		}
-		if ( url.pathname === '/authorize' && request.method === 'POST' ) {
-			return await authorizeDecision( request, env );
-		}
-		if ( url.pathname === '/callback' && request.method === 'GET' ) {
-			return await callback( request, env );
-		}
-	} catch ( error ) {
-		if ( error instanceof AuthorizationError && error.redirectTo ) {
-			return redirect( error.redirectTo );
-		}
-		if ( error instanceof AuthorizationError ) {
-			return html( messagePage( 'Sign-in could not continue', `${ error.description } Start again from Claude.` ), 400 );
-		}
-		if ( error instanceof CimdFetchError ) {
-			return html( messagePage( 'Sign-in could not continue', 'This app could not be verified.' ), 400 );
-		}
-		throw error;
+export const signIn = new Hono<{ Bindings: AuthEnv }>();
+
+signIn.get( '/authorize', ( c ) => authorizePage( c.req.raw, c.env ) );
+signIn.post( '/authorize', ( c ) => authorizeDecision( c.req.raw, c.env ) );
+signIn.get( '/callback', ( c ) => callback( c.req.raw, c.env ) );
+signIn.get( '/', ( c ) => html( messagePage( 'sitesignals', `This is a private MCP server. Add ${ new URL( c.req.url ).origin }/mcp to your client as a remote MCP server to use it.` ) ) );
+signIn.notFound( () => new Response( 'Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } } ) );
+
+signIn.onError( ( error ) => {
+	if ( error instanceof AuthorizationError && error.redirectTo ) {
+		return redirect( error.redirectTo );
 	}
-	if ( url.pathname === '/' && request.method === 'GET' ) {
-		return html( messagePage( 'Search Console MCP server', `This is a private connector for one Search Console property. Add ${ url.origin }/mcp to Claude as a custom connector to use it.` ) );
+	if ( error instanceof AuthorizationError ) {
+		return html( messagePage( 'Sign-in could not continue', `${ error.description } Start again from your client.` ), 400 );
 	}
-	return new Response( 'Not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } } );
-}
+	if ( error instanceof CimdFetchError ) {
+		return html( messagePage( 'Sign-in could not continue', 'This app could not be verified.' ), 400 );
+	}
+	console.log( JSON.stringify( { event: 'error', error: error.message, at: new Date().toISOString() } ) );
+	return html( messagePage( 'Sign-in could not continue', 'Something went wrong on this server. Its log has the reason.' ), 500 );
+} );
