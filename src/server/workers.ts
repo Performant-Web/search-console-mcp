@@ -8,10 +8,10 @@
 
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider';
 import { createApp } from './app.js';
-import { redirectAllowed, signIn, type Props } from './signin.js';
+import { redirectAllowed, settings, signIn, type Props } from './signin.js';
 
 const mcp = createApp<{ Bindings: Env }>( {
-	config: ( c ) => ( { serviceAccountKey: c.env.GOOGLE_SERVICE_ACCOUNT_KEY, modules: c.env.MODULES, allowWrites: c.env.ALLOW_WRITES } ),
+	config: ( c ) => settings( c.env ),
 	// Set by the OAuth library from the token, after it has checked it.
 	login: ( c ) => ( c.executionCtx as ExecutionContext & { props?: Props } ).props?.login,
 } );
@@ -47,7 +47,20 @@ function provider( origin: string ): OAuthProvider<Env> {
 }
 
 export default {
-	fetch( request: Request, env: Env, ctx: ExecutionContext ): Promise<Response> {
-		return provider( new URL( request.url ).origin ).fetch( request, env, ctx );
+	// The one place every request passes. An error thrown past the handlers
+	// (inside the OAuth library: reading the token or its grant from KV,
+	// opening the grant's props; or anything the handlers let through) would
+	// otherwise be a bare 500 with no line saying why.
+	async fetch( request: Request, env: Env, ctx: ExecutionContext ): Promise<Response> {
+		const url = new URL( request.url );
+		try {
+			return await provider( url.origin ).fetch( request, env, ctx );
+		} catch ( error ) {
+			const message = ( error instanceof Error ? error.message : String( error ) ) || 'unknown error';
+			console.log( JSON.stringify( { event: 'error', where: `${ request.method } ${ url.pathname }`, error: message, at: new Date().toISOString() } ) );
+			// The MCP endpoint says what failed; the sign-in pages point at the log.
+			const said = url.pathname === '/mcp' ? message : 'Something went wrong on this server. Its log has the reason.';
+			return Response.json( { error: 'server_error', error_description: said }, { status: 500, headers: { 'Cache-Control': 'no-store' } } );
+		}
 	},
 } satisfies ExportedHandler<Env>;

@@ -37,7 +37,9 @@ export function parseKey( json: string ): ServiceAccountKey {
 	try {
 		key = JSON.parse( json ) as Partial<ServiceAccountKey>;
 	} catch {
-		throw new Error( 'GOOGLE_SERVICE_ACCOUNT_KEY is not JSON: use the whole service account key file' );
+		// The length tells a key cut short (a pasted file keeps only its first
+		// line in some prompts) from one that is the wrong thing altogether.
+		throw new Error( `GOOGLE_SERVICE_ACCOUNT_KEY is not JSON (it is ${ json.length } character${ json.length === 1 ? '' : 's' } long): use the whole service account key file` );
 	}
 	if ( ! key || ! key.client_email || ! key.private_key ) {
 		throw new Error( 'GOOGLE_SERVICE_ACCOUNT_KEY has no client_email or private_key: use the whole service account key file' );
