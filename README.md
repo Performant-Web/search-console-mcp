@@ -66,6 +66,14 @@ Sign-in is built for Claude (claude.ai, the apps, Claude Code) and for clients o
 2. Enable the APIs you will use (Search Console API now; Analytics Data API, Chrome UX Report API and PageSpeed Insights API when you turn those modules on).
 3. Add the service account's email (it ends in `iam.gserviceaccount.com`) as a user on each Search Console property (Settings → Users and permissions, permission **Restricted**) and each GA4 property.
 
+   **If Search Console answers "Failed to add user: email not found":** a Google-side bug with new service accounts (seen since April 2026; it sometimes clears after some hours). Skip "Add user" and let the account verify the site itself:
+
+   ```
+   node bin/verify.mjs --key ~/Downloads/service-account-key.json --domain example.com
+   ```
+
+   It prints a DNS TXT record; add it at your DNS host, wait a few minutes, run the same command again, and the account becomes a verified owner of the domain property (`--url https://example.com/` gives a meta tag for a URL-prefix property instead). Enable the **Site Verification API** in the Cloud project first. Owner is more than Restricted, but the key never leaves your deployment and the server is read-only unless `ALLOW_WRITES=true`.
+
 The key is the only Google credential. It never leaves your deployment. One deployment reads every property the service account has been added to, and refuses any other.
 
 ## Modules

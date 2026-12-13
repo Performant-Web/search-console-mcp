@@ -7,7 +7,7 @@ import { searchConsoleModule } from './search-console/index.js';
 import type { Module } from './tool.js';
 
 export { createServer, callTool, NAME, VERSION, type CallLog, type McpDeps } from './mcp.js';
-export { GoogleError, parseKey } from './google.js';
+export { GoogleError, googleApi, parseKey } from './google.js';
 export { InvalidInput, type Module, type Tool } from './tool.js';
 
 export interface Config {
