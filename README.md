@@ -39,7 +39,7 @@ Hosted, on Cloudflare Workers (free tier is plenty):
 ```
 git clone https://github.com/Performant-Web/sitesignals
 cd sitesignals && npm ci
-npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_KEY   # paste the JSON key
+npx wrangler secret put GOOGLE_SERVICE_ACCOUNT_KEY < path/to/key.json   # from the file, not pasted
 npx wrangler secret put GITHUB_CLIENT_ID             # the sign-in, see step 3
 npx wrangler secret put GITHUB_CLIENT_SECRET
 npx wrangler secret put ALLOWED_GITHUB_LOGIN         # your GitHub login
@@ -48,14 +48,14 @@ npx wrangler deploy
 
 Then paste the Worker URL followed by `/mcp` into your client as a remote MCP server.
 
-The hosted steps in full (about 15 minutes, once). Nothing secret goes into the repo or a chat: you paste each value into your own terminal.
+The hosted steps in full (about 15 minutes, once). Nothing secret goes into the repo or a chat: each value goes into your own terminal.
 
 1. **Google.** Do [Setup in Google](#setup-in-google-five-minutes-once) below. You end with a JSON key file and the service account added to each property.
 2. **Find your Worker's address.** It will be `https://sitesignals.<your-subdomain>.workers.dev`; the subdomain is on the Workers & Pages overview in the Cloudflare dashboard.
 3. **A GitHub OAuth App, for signing in.** GitHub → Settings → Developer settings → OAuth Apps → New. Homepage URL: your Worker's address. Authorization callback URL: your Worker's address followed by `/callback`. Create it, then generate a client secret.
-4. **The four secrets.** `npx wrangler login`, then the four `secret put` lines above. The first one offers to create the Worker: say yes. `ALLOWED_GITHUB_LOGIN` is the one GitHub login that may sign in. It is not secret; it is set this way so the repo is the same for everyone, and a deploy fails until someone is named.
+4. **The four secrets.** `npx wrangler login`, then the four `secret put` lines above. The first one offers to create the Worker: say yes. The key is read from its file (`< path/to/key.json`): the prompt takes one line, so a pasted key file is cut to its first line, `{`. The other three are one line each and are pasted. `ALLOWED_GITHUB_LOGIN` is the one GitHub login that may sign in. It is not secret; it is set this way so the repo is the same for everyone, and a deploy fails until someone is named.
 5. **Deploy.** `npx wrangler deploy`. The first deploy creates the KV namespace that holds sign-ins; later deploys keep it.
-6. **Add it to your client.** In Claude: Settings → Connectors → Add custom connector, with your Worker's address followed by `/mcp`. In Claude Code: `claude mcp add --transport http sitesignals https://<your-worker>/mcp`. The client opens the sign-in page; continue with GitHub.
+6. **Add it to your client.** In Claude: Settings → Connectors → Add custom connector, with your Worker's address followed by `/mcp`. In Claude Code: `claude mcp add --transport http sitesignals https://<your-worker>/mcp`. The client opens the sign-in page; continue with GitHub. If GitHub answers in another browser than the one the sign-in started in (an app's own window, then your default browser), that browser shows what you approved and asks you to finish. If a setting is wrong, the sign-in page says which.
 7. **Check it.** Ask "which Search Console properties can sitesignals read?" It should call `sites` and list yours. Then delete the JSON key file from your computer, or store it somewhere safe.
 
 Sign-in is built for Claude (claude.ai, the apps, Claude Code) and for clients on your own computer. Turning it off, the logs and other hosts are in [docs/HOSTING.md](docs/HOSTING.md).

@@ -39,6 +39,27 @@ ${ details.redirectIsLoopback ? '<p class="warn"><strong>This sends access to an
 </form>` );
 }
 
+// What the approving browser was shown, kept for the browser that finishes.
+export type Asked = Pick<ConsentDescription, 'clientName' | 'clientDomain' | 'redirectHost' | 'redirectIsLoopback'>;
+
+// Shown when GitHub's answer arrives in a browser that did not start the
+// sign-in. Nothing is granted until its button is pressed.
+export function finishPage( asked: Asked, state: string, code: string ): string {
+	const name = escapeHtml( asked.clientName || 'An app' );
+	const origin = asked.clientDomain
+		? `Published by <strong>${ escapeHtml( asked.clientDomain ) }</strong>.`
+		: 'This app registered itself, so its name is not verified.';
+	return shell( 'Finish signing in?', `<h1>Finish signing in ${ name } to this sitesignals server?</h1>
+<p>This was approved a moment ago in another window, and GitHub has answered in this browser. ${ origin } Access will be sent to <strong>${ escapeHtml( asked.redirectHost ) }</strong>.</p>
+${ asked.redirectIsLoopback ? '<p class="warn"><strong>This sends access to an app on your computer.</strong></p>' : '' }
+<p class="warn"><strong>Continue only if you started this sign-in from your client just now.</strong> If a link brought you here, close this page: nothing has been granted.</p>
+<form method="post" action="/callback">
+	<input type="hidden" name="state" value="${ escapeHtml( state ) }">
+	<input type="hidden" name="code" value="${ escapeHtml( code ) }">
+	<p><button class="primary">Finish signing in</button></p>
+</form>` );
+}
+
 export function messagePage( title: string, message: string ): string {
 	return shell( title, `<h1>${ escapeHtml( title ) }</h1>\n<p>${ escapeHtml( message ) }</p>` );
 }

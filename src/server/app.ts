@@ -29,8 +29,12 @@ export function createApp<E extends HonoEnv>( { config, login, log = ( line ) =>
 		}
 		const server = createServer( { modules: loadModules( config( c ) ), login: who, log } );
 		const transport = new WebStandardStreamableHTTPServerTransport( { sessionIdGenerator: undefined, enableJsonResponse: true } );
+		// What the transport refuses (a missing Accept header, a body that is
+		// not JSON-RPC, an unknown protocol version) is answered by the SDK
+		// with its own status; this is the line that says why.
+		server.onerror = ( error ) => log( { event: 'error', error: error.message, at: new Date().toISOString() } );
 		await server.connect( transport );
-		return transport.handleRequest( c.req.raw );
+		return await transport.handleRequest( c.req.raw );
 	} );
 
 	// A wrong setting (no key, an unknown module) is the deployment's to fix:

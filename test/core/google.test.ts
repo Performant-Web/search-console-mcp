@@ -20,7 +20,9 @@ describe( 'keys', () => {
 	} );
 
 	it( 'says what is wrong with a bad service account key', () => {
-		expect( () => parseKey( 'not json' ) ).toThrow( /GOOGLE_SERVICE_ACCOUNT_KEY is not JSON/ );
+		expect( () => parseKey( 'not json' ) ).toThrow( /GOOGLE_SERVICE_ACCOUNT_KEY is not JSON \(it is 8 characters long\)/ );
+		// A key file pasted into a one-line prompt: only its first line arrived.
+		expect( () => parseKey( '{' ) ).toThrow( /GOOGLE_SERVICE_ACCOUNT_KEY is not JSON \(it is 1 character long\)/ );
 		expect( () => parseKey( '{"type":"service_account"}' ) ).toThrow( /client_email or private_key/ );
 		expect( () => pemToPkcs8( 'nonsense' ) ).toThrow( /BEGIN PRIVATE KEY/ );
 	} );

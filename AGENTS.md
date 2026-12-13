@@ -10,7 +10,7 @@ An MCP server that gives an AI agent what Google knows about a site. Search Cons
 - **Read-only by default.** A tool that changes something at Google is marked `write: true` and refuses to run without `confirm: true`, before anything is sent. One that removes something is also `destructive: true` and is not offered at all unless `ALLOW_WRITES=true`.
 - **Hosted, one person per deployment.** Sign-in is GitHub, and exactly `ALLOWED_GITHUB_LOGIN` gets in; empty lets nobody in. A refused login is logged and nothing about it is stored.
 - **Nothing person-specific in the repo.** No property, login, account id or namespace id in code or in `wrangler.jsonc`: those are each deployment's secrets. Never commit a secret, a key file or `.dev.vars`.
-- **Logs never hold a token or a key.** One JSON line per tool call (tool, parameters, who, time, duration, Google's status) and per sign-in.
+- **Logs never hold a token or a key.** One JSON line per tool call (tool, parameters, who, time, duration, Google's status), per sign-in and per failure (`"event":"error"`, with where it happened).
 - **One module per folder** under `src/core/`, registered in `src/core/index.ts`. Google product names are used only to describe ("for Google Search Console"), never in the project's own names.
 - **Boring.** Dependencies: the MCP SDK, Hono, and Cloudflare's OAuth library for the Workers entry. A new one needs its reason in the pull request.
 - **Not published.** `package.json` stays `"private": true` until the publishing issue. Do not run `npm publish`.
@@ -42,7 +42,7 @@ wrangler.jsonc            the Workers settings, the same for every deployment
 
 - A change to a tool needs a test that it passes fields through unchanged and rejects bad ones by Google's field name.
 - A new tool needs to be in the per-site refusal test in `test/core/tools.test.ts` (it fails until the tool is listed there).
-- A change to sign-in needs a test through `worker.fetch` (`test/server/worker.test.ts`).
+- A change to sign-in needs a test through `worker.fetch` (`test/server/worker.test.ts`). Its "as deployed" tests go through workerd's own dispatch instead, with the execution context Cloudflare gives; a change to how the entry, the OAuth library and the endpoint are joined needs one there.
 - A change to `bin/stdio.mjs` needs a test in `test/stdio.test.mjs`.
 
 Nothing is deployed from GitHub. Deploys are `npx wrangler deploy` by the deployment's owner, or Workers Builds in their own Cloudflare account.
