@@ -66,7 +66,13 @@ process.stdout.write( domain
 
 try {
 	const done = await api.call( 'POST', `${ BASE }/webResource?verificationMethod=${ method }`, 'siteVerification.insert', { site } );
-	process.stdout.write( `Verified: ${ api.email } is now an owner of ${ done.site?.identifier ?? site.identifier }.\nIn Search Console it appears as a verified owner; the sites tool lists the property on the next call.\n` );
+	process.stdout.write( `Verified: ${ api.email } is now an owner of ${ done.site?.identifier ?? site.identifier }.\n` );
+	// Owning a site and having it in the account's Search Console list are two
+	// different things: sites.add puts it in the list that sites.list returns.
+	const siteUrl = domain ? `sc-domain:${ domain }` : url;
+	const console_ = googleApi( { serviceAccountKey: await readFile( key, 'utf8' ), scope: 'https://www.googleapis.com/auth/webmasters' } );
+	await console_.call( 'PUT', `https://www.googleapis.com/webmasters/v3/sites/${ encodeURIComponent( siteUrl ) }`, 'sites.add' );
+	process.stdout.write( `Added ${ siteUrl } to the account's Search Console properties; the sites tool lists it within five minutes (its cache).\n` );
 } catch ( error ) {
 	process.stdout.write( `Not verified yet: ${ error.message }\nAdd the record, wait for DNS (a few minutes), then run the same command again.\n` );
 	process.exit( 2 );
